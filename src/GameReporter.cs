@@ -45,6 +45,9 @@ public class GameReporter : MonoBehaviour
     // disconnected this long is reported. The times are when each player was first seen disconnected.
     static readonly TimeSpan DisconnectGrace = TimeSpan.FromSeconds(5);
     readonly Dictionary<byte, DateTime> disconnectedSince = new();
+    // The name each player had in the lobby. Project Lotus rewrites names during meetings to show roles and other text,
+    // which would look like one player leaving and another joining, so a match keeps using the lobby's names.
+    readonly Dictionary<byte, string> lobbyNames = new();
     // Who the vote is exiling, read while the meeting shows its results: the meeting can be gone by the first frame
     // the game is back to tasks.
     byte? exiling;
@@ -125,7 +128,7 @@ public class GameReporter : MonoBehaviour
                 var id = info.PlayerId;
                 // Once the game has caught up with an exile, it's the one to say whether the player is still dead.
                 if (info.IsDead) exiled.Remove(id);
-                var now = new Player(info.PlayerName, info.DefaultOutfit.ColorId, info.IsDead || exiled.Contains(id),
+                var now = new Player(NameOf(id, info.PlayerName), info.DefaultOutfit.ColorId, info.IsDead || exiled.Contains(id),
                     StaysDisconnected(id, info.Disconnected), info.FriendCode ?? "");
                 present.Add(id);
 
@@ -163,7 +166,16 @@ public class GameReporter : MonoBehaviour
             EmitPlayer(galactus, PlayerAction.Left, players[id]);
             players.Remove(id);
             disconnectedSince.Remove(id);
+            lobbyNames.Remove(id);
         }
+    }
+
+    [HideFromIl2Cpp]
+    string NameOf(byte id, string current)
+    {
+        var inMatch = lastPhase is Phase.Tasks or Phase.Discussion or Phase.Ended;
+        if (inMatch && lobbyNames.TryGetValue(id, out var name)) return name;
+        return lobbyNames[id] = current;
     }
 
     [HideFromIl2Cpp]
