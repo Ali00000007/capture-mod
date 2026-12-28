@@ -40,6 +40,11 @@ public class GameReporter : MonoBehaviour
     // meeting closed, so their death mustn't be reported again as a kill.
     readonly HashSet<byte> exiled = new();
     readonly HashSet<byte> present = new();
+    // Host-only role mods, like Project Lotus and Endless Host Roles, mark everyone disconnected for about a second
+    // while they hand out roles. The bot forgets and unmutes a disconnected player, so only a player who stays
+    // disconnected this long is reported. The times are when each player was first seen disconnected.
+    static readonly TimeSpan DisconnectGrace = TimeSpan.FromSeconds(5);
+    readonly Dictionary<byte, DateTime> disconnectedSince = new();
     // Who the vote is exiling, read while the meeting shows its results: the meeting can be gone by the first frame
     // the game is back to tasks.
     byte? exiling;
@@ -121,7 +126,7 @@ public class GameReporter : MonoBehaviour
                 // Once the game has caught up with an exile, it's the one to say whether the player is still dead.
                 if (info.IsDead) exiled.Remove(id);
                 var now = new Player(info.PlayerName, info.DefaultOutfit.ColorId, info.IsDead || exiled.Contains(id),
-                    info.Disconnected, info.FriendCode ?? "");
+                    StaysDisconnected(id, info.Disconnected), info.FriendCode ?? "");
                 present.Add(id);
 
                 if (!players.TryGetValue(id, out var before) || before.Name != now.Name)
@@ -144,6 +149,9 @@ public class GameReporter : MonoBehaviour
                     if (now.Color != before.Color) EmitPlayer(galactus, PlayerAction.ChangedColor, now);
                     if (now.Disconnected && !before.Disconnected)
                         EmitPlayer(galactus, PlayerAction.Disconnected, now);
+                    // The bot forgot the player when they disconnected, so tell it about them again.
+                    else if (!now.Disconnected && before.Disconnected)
+                        EmitPlayer(galactus, PlayerAction.ForceUpdated, now);
                 }
                 players[id] = now;
             }
@@ -154,7 +162,21 @@ public class GameReporter : MonoBehaviour
         {
             EmitPlayer(galactus, PlayerAction.Left, players[id]);
             players.Remove(id);
+            disconnectedSince.Remove(id);
         }
+    }
+
+    [HideFromIl2Cpp]
+    bool StaysDisconnected(byte id, bool disconnected)
+    {
+        if (!disconnected)
+        {
+            disconnectedSince.Remove(id);
+            return false;
+        }
+        var time = DateTime.UtcNow;
+        if (!disconnectedSince.TryGetValue(id, out var since)) disconnectedSince[id] = since = time;
+        return time - since >= DisconnectGrace;
     }
 
     static void EmitPlayer(Galactus galactus, PlayerAction action, Player player) =>
